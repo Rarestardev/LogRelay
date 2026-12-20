@@ -4,8 +4,8 @@ package com.rarestardev.logrelay.core
  * Immutable configuration for initializing [LogTracker].
  *
  * All v1 parameters retain their original names, positions, and default values for full
- * backward compatibility, while v2 adds production observability, security, privacy, and
- * offline queue tuning options.
+ * backward compatibility, while v2 adds production observability, security, privacy, ANR
+ * detection, sampling, and offline queue tuning options.
  *
  * @property serverUrl Base URL of the ingestion server (HTTPS/HTTP for [LogConnectionMode.NORMAL]
  * or WSS/WS for [LogConnectionMode.WEB_SOCKET]).
@@ -33,6 +33,15 @@ package com.rarestardev.logrelay.core
  * @property customRedactedKeys Additional parameter or query keys to redact automatically alongside built-in PII rules.
  * @property trackingEnabledByDefault Initial tracking state; set to {@code false} to start opted-out
  * (e.g., for Google Play Families Policy / kids profiles).
+ * @property enableAnrWatchdog When {@code true}, starts a lightweight background daemon thread that detects
+ * main-thread stalls exceeding [anrThresholdMs] and records structured ANR reports.
+ * @property anrThresholdMs Duration in milliseconds the main thread must remain unresponsive before an ANR is
+ * reported (default: 5,000 ms).
+ * @property eventSampleRate Sampling probability in {@code 0.0..1.0} applied to routine logs, events, and screen
+ * views (default: {@code 1.0}). High-priority records (warnings, errors, crashes, ANRs, API/player errors) always
+ * bypass sampling and are captured at 100%.
+ * @property minLogLevel Minimum severity level recorded for standard logs ({@code VERBOSE}, {@code DEBUG},
+ * {@code INFO}, {@code WARNING}, {@code ERROR}, {@code ASSERT}; default: {@code "VERBOSE"}).
  */
 data class LogConfig(
     val serverUrl: String,
@@ -55,6 +64,10 @@ data class LogConfig(
     val rateLimitWindowMs: Long = 60_000L,
     val customRedactedKeys: Set<String> = emptySet(),
     val trackingEnabledByDefault: Boolean = true,
+    val enableAnrWatchdog: Boolean = true,
+    val anrThresholdMs: Long = DEFAULT_ANR_THRESHOLD_MS,
+    val eventSampleRate: Double = 1.0,
+    val minLogLevel: String = "VERBOSE",
 ) {
     /**
      * Default constant values for [LogConfig].
@@ -62,5 +75,8 @@ data class LogConfig(
     companion object {
         /** Default offline queue byte cap (2 MiB). */
         const val DEFAULT_MAX_QUEUE_BYTES: Long = 2L * 1024L * 1024L
+
+        /** Default main-thread stall threshold for ANR detection (5 seconds). */
+        const val DEFAULT_ANR_THRESHOLD_MS: Long = 5_000L
     }
 }

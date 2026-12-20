@@ -8,6 +8,8 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.rarestardev.logrelay.anr.AnrReport
+import com.rarestardev.logrelay.anr.AnrWatchdog
 import com.rarestardev.logrelay.api.LogWebSocketManager
 import com.rarestardev.logrelay.api.LogWithHttpManager
 import com.rarestardev.logrelay.api.RetrofitClient
@@ -23,6 +25,7 @@ import com.rarestardev.logrelay.model.QueueStats
 import com.rarestardev.logrelay.model.RecordType
 import com.rarestardev.logrelay.model.ThrowablePayload
 import com.rarestardev.logrelay.model.UserContext
+import com.rarestardev.logrelay.privacy.EventSampler
 import com.rarestardev.logrelay.privacy.PiiScrubber
 import com.rarestardev.logrelay.privacy.RateLimiter
 import com.rarestardev.logrelay.queue.OfflineQueueManager
@@ -44,6 +47,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -63,6 +67,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 object LogTracker {
 
     private const val CRASH_DIR_NAME = "logrelay_crashes"
+    private const val TICKET_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    private const val TICKET_ID_LENGTH = 6
     private const val WORK_NAME = "LogSyncWorker"
 
     @Volatile
@@ -101,6 +107,17 @@ object LogTracker {
     @Volatile
     private var crashHandler: CrashHandler? = null
 
+    @Volatile
+    private var eventSampler: EventSampler = EventSampler()
+
+    @Volatile
+    private var anrWatchdog: AnrWatchdog? = null
+
+    @Volatile
+    private var initializedAtMs: Long = 0L
+
+    private val ticketRandom = SecureRandom()
+
     private val trackingEnabled = AtomicBoolean(true)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var bridgeJobs: List<Job> = emptyList()
@@ -110,6 +127,7 @@ object LogTracker {
     private val _queueStatsFlow = MutableStateFlow(QueueStats())
     private val _currentUserFlow = MutableStateFlow<UserContext?>(null)
     private val _trackingEnabledFlow = MutableStateFlow(true)
+    private val _lastTicketIdFlow = MutableStateFlow<String?>(null)
 
     /**
      * Emits the most recently generated canonical LogRelay v2 JSON payload (pretty-printed)
@@ -138,6 +156,11 @@ object LogTracker {
     val trackingEnabledFlow: StateFlow<Boolean> = _trackingEnabledFlow.asStateFlow()
 
     /**
+     * Emits the most recently generated support ticket reference ID (e.g., {@code "LR-8F3A2C"}).
+     */
+    val lastTicketIdFlow: StateFlow<String?> = _lastTicketIdFlow.asStateFlow()
+
+    /**
      * Initializes [LogTracker] with the supplied [config]. Call once in {@code Application.onCreate()}.
      *
      * Validates HTTPS transport security in release builds, sets up the offline queue,
@@ -164,7 +187,10 @@ object LogTracker {
         bridgeJobs = emptyList()
         deviceMetadataProvider?.unregisterLifecycleCallbacks()
         crashHandler?.uninstall()
+        anrWatchdog?.stop()
+        anrWatchdog = null
         webSocketManager?.disconnect()
+        initializedAtMs = System.currentTimeMillis()
 
         this.config = config
         trackingEnabled.set(config.trackingEnabledByDefault)
@@ -176,6 +202,12 @@ object LogTracker {
             capacity = config.breadcrumbCapacity.coerceAtLeast(1),
             piiScrubber = scrubber,
         )
+        val sampler = EventSampler(
+            sampleRate = config.eventSampleRate,
+            minLogLevel = config.minLogLevel,
+        )
+        this.eventSampler = sampler
+
         val limiter = RateLimiter(
             maxEvents = config.rateLimitMaxEvents.coerceAtLeast(1),
             windowMs = config.rateLimitWindowMs.coerceAtLeast(1L),
@@ -252,6 +284,15 @@ object LogTracker {
         this.crashHandler = handler
         if (config.enableCrashReporting) {
             handler.install()
+        }
+
+        if (config.enableAnrWatchdog) {
+            val watchdog = AnrWatchdog(
+                anrThresholdMs = config.anrThresholdMs,
+                onAnrDetected = { report -> recordAnr(report) },
+            )
+            this.anrWatchdog = watchdog
+            watchdog.start()
         }
 
         scope.launch {
@@ -545,6 +586,181 @@ object LogTracker {
     }
 
     /**
+     * Generates a short, human-readable support ticket reference ID (e.g., {@code "LR-8F3A2C"}).
+     */
+    fun generateTicketId(): String {
+        val sb = StringBuilder(3 + TICKET_ID_LENGTH)
+        sb.append("LR-")
+        repeat(TICKET_ID_LENGTH) {
+            sb.append(TICKET_ID_ALPHABET[ticketRandom.nextInt(TICKET_ID_ALPHABET.length)])
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Records a support ticket correlation breadcrumb and structured event tagged with a newly
+     * generated reference ID (e.g., {@code "LR-8F3A2C"}), then immediately flushes the offline queue.
+     *
+     * @param note Optional user-provided summary or ticket category (automatically PII-scrubbed).
+     * @param onComplete Optional callback invoked with the generated {@code ticketId} and whether
+     * the immediate flush succeeded.
+     * @return The generated short ticket reference ID so it can be displayed to the user immediately.
+     */
+    fun flushWithTicketId(
+        note: String? = null,
+        onComplete: ((ticketId: String, flushed: Boolean) -> Unit)? = null,
+    ): String {
+        val ticketId = generateTicketId()
+        _lastTicketIdFlow.value = ticketId
+
+        if (!trackingEnabled.get()) {
+            onComplete?.invoke(ticketId, false)
+            return ticketId
+        }
+
+        val params = LinkedHashMap<String, Any?>(3).apply {
+            put("ticket_id", ticketId)
+            if (!note.isNullOrBlank()) put("note", piiScrubber.scrubString(note))
+            put("attachedBreadcrumbs", breadcrumbBuffer.snapshot().size)
+        }
+
+        breadcrumbBuffer.add(
+            category = "support",
+            message = "Support ticket submitted: $ticketId",
+            level = "INFO",
+            data = mapOf("ticket_id" to ticketId),
+        )
+
+        recordInternal(
+            recordType = RecordType.EVENT,
+            tag = LogTags.SUPPORT,
+            name = "support_ticket_submitted",
+            message = "Support ticket $ticketId",
+            level = "INFO",
+            params = params,
+            throwable = null,
+            bypassSampling = true,
+        )
+
+        scope.launch {
+            val flushed = flushNowSuspend()
+            onComplete?.invoke(ticketId, flushed)
+        }
+        return ticketId
+    }
+
+    /**
+     * Suspending variant of [flushWithTicketId] that returns a [Pair] of {@code (ticketId, flushed)}.
+     *
+     * @param note Optional user-provided summary or ticket category (automatically PII-scrubbed).
+     */
+    suspend fun flushWithTicketIdSuspend(note: String? = null): Pair<String, Boolean> {
+        val ticketId = generateTicketId()
+        _lastTicketIdFlow.value = ticketId
+
+        if (!trackingEnabled.get()) {
+            return ticketId to false
+        }
+
+        val params = LinkedHashMap<String, Any?>(3).apply {
+            put("ticket_id", ticketId)
+            if (!note.isNullOrBlank()) put("note", piiScrubber.scrubString(note))
+            put("attachedBreadcrumbs", breadcrumbBuffer.snapshot().size)
+        }
+
+        breadcrumbBuffer.add(
+            category = "support",
+            message = "Support ticket submitted: $ticketId",
+            level = "INFO",
+            data = mapOf("ticket_id" to ticketId),
+        )
+
+        val queuedRecord = buildQueuedRecord(
+            recordType = RecordType.EVENT,
+            tag = LogTags.SUPPORT,
+            name = "support_ticket_submitted",
+            message = "Support ticket $ticketId",
+            level = "INFO",
+            params = params,
+            throwable = null,
+        )
+
+        val queue = offlineQueueManager
+        if (queue != null) {
+            queue.enqueue(queuedRecord)
+            val flushed = queue.flushAll()
+            return ticketId to flushed
+        }
+        return ticketId to false
+    }
+
+    /**
+     * Records an application startup duration metric (cold or warm start) for performance observability.
+     *
+     * @param durationMs Measured startup duration in milliseconds.
+     * @param coldStart {@code true} for a cold process launch, {@code false} for a warm/lukewarm start.
+     * @param extra Optional additional scrubbed attributes.
+     */
+    fun recordAppStart(
+        durationMs: Long,
+        coldStart: Boolean = true,
+        extra: Map<String, Any?> = emptyMap(),
+    ) {
+        if (!trackingEnabled.get()) return
+        val params = LinkedHashMap<String, Any?>(extra.size + 3).apply {
+            putAll(extra)
+            put("durationMs", durationMs.coerceAtLeast(0L))
+            put("coldStart", coldStart)
+            if (initializedAtMs > 0L) put("sdkInitEpochMs", initializedAtMs)
+        }
+        breadcrumbBuffer.add(
+            category = "app_lifecycle",
+            message = "App ${if (coldStart) "cold" else "warm"} start in ${durationMs}ms",
+            level = "INFO",
+            data = mapOf("durationMs" to durationMs, "coldStart" to coldStart),
+        )
+        recordInternal(
+            recordType = RecordType.EVENT,
+            tag = LogTags.APP_LIFECYCLE,
+            name = "app_start",
+            message = "App start (${durationMs}ms)",
+            level = "INFO",
+            params = params,
+            throwable = null,
+        )
+    }
+
+    /**
+     * Returns the epoch timestamp in milliseconds when [initialize] was last invoked, or {@code 0L}
+     * if [LogTracker] has not been initialized yet.
+     */
+    fun getInitializationTimestampMs(): Long = initializedAtMs
+
+    /**
+     * Records an Application Not Responding (ANR) stall captured by [AnrWatchdog].
+     *
+     * ANR records always bypass sampling and rate limiting and automatically include recent breadcrumbs.
+     */
+    fun recordAnr(report: AnrReport) {
+        if (!trackingEnabled.get()) return
+        val params = mapOf(
+            "durationMs" to report.durationMs,
+            "blockedThread" to report.threadName,
+        )
+        recordInternal(
+            recordType = RecordType.ANR,
+            tag = LogTags.ANR,
+            name = "anr_detected",
+            message = "Main thread blocked for >= ${report.durationMs}ms",
+            level = "ERROR",
+            params = params,
+            throwable = report.asThrowable(),
+            bypassSampling = true,
+        )
+    }
+
+
+    /**
      * Logs a structured message to the offline queue and active transport.
      *
      * Preserves v1 signature and defaults while emitting canonical LogRelay v2 JSON payloads.
@@ -578,6 +794,8 @@ object LogTracker {
         webSocketManager?.disconnect()
         deviceMetadataProvider?.unregisterLifecycleCallbacks()
         crashHandler?.uninstall()
+        anrWatchdog?.stop()
+        anrWatchdog = null
     }
 
     /**
@@ -632,12 +850,71 @@ object LogTracker {
         level: String,
         params: Map<String, Any?>,
         throwable: Throwable?,
+        bypassSampling: Boolean = false,
     ) {
-        if (recordType != RecordType.CRASH && !rateLimiter.tryAcquire()) {
+        val normalizedLevel = level.trim().uppercase(Locale.US)
+        if (!bypassSampling && !eventSampler.shouldRecord(recordType, normalizedLevel)) {
+            return
+        }
+
+        if (recordType != RecordType.CRASH && recordType != RecordType.ANR && !rateLimiter.tryAcquire()) {
             offlineQueueManager?.recordRateLimitDrop()
             return
         }
 
+        val queuedRecord = buildQueuedRecord(
+            recordType = recordType,
+            tag = tag,
+            name = name,
+            message = message,
+            level = normalizedLevel,
+            params = params,
+            throwable = throwable,
+        )
+
+        scope.launch {
+            val queue = offlineQueueManager
+            if (queue != null) {
+                queue.enqueue(queuedRecord)
+                when (config?.connectionMode) {
+                    LogConnectionMode.WEB_SOCKET -> {
+                        webSocketManager?.sendJson(queuedRecord.payloadJson)
+                    }
+                    LogConnectionMode.NORMAL -> {
+                        val pending = queue.queueStatsFlow.value.pendingCount
+                        val threshold = config?.batchSize ?: 20
+                        if (pending >= threshold) {
+                            queue.flushAll()
+                        }
+                    }
+                    null -> Unit
+                }
+            } else {
+                database?.logRelayDao()?.insertLog(
+                    LogEntity(
+                        tag = queuedRecord.tag,
+                        message = queuedRecord.message,
+                        level = queuedRecord.level,
+                        throwable = queuedRecord.throwable,
+                        timestamp = queuedRecord.timestamp,
+                        payloadJson = queuedRecord.payloadJson,
+                        payloadBytes = queuedRecord.payloadBytes,
+                        recordType = queuedRecord.recordType,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun buildQueuedRecord(
+        recordType: RecordType,
+        tag: String,
+        name: String?,
+        message: String,
+        level: String,
+        params: Map<String, Any?>,
+        throwable: Throwable?,
+    ): QueuedRecord {
         val normalizedLevel = level.trim().uppercase(Locale.US)
         val nowMs = System.currentTimeMillis()
         val nowIso = TimeUtil.formatUtcIso(nowMs)
@@ -677,7 +954,7 @@ object LogTracker {
 
         val scrubbedMessage = piiScrubber.scrubString(message)
         val scrubbedStack = throwable?.stackTraceToString()?.let { piiScrubber.scrubString(it) }
-        val queuedRecord = QueuedRecord(
+        return QueuedRecord(
             tag = tag,
             message = scrubbedMessage,
             level = normalizedLevel,
@@ -687,39 +964,6 @@ object LogTracker {
             throwable = scrubbedStack,
             timestamp = nowMs,
         )
-
-        scope.launch {
-            val queue = offlineQueueManager
-            if (queue != null) {
-                queue.enqueue(queuedRecord)
-                when (config?.connectionMode) {
-                    LogConnectionMode.WEB_SOCKET -> {
-                        webSocketManager?.sendJson(compactJson)
-                    }
-                    LogConnectionMode.NORMAL -> {
-                        val pending = queue.queueStatsFlow.value.pendingCount
-                        val threshold = config?.batchSize ?: 20
-                        if (pending >= threshold) {
-                            queue.flushAll()
-                        }
-                    }
-                    null -> Unit
-                }
-            } else {
-                database?.logRelayDao()?.insertLog(
-                    LogEntity(
-                        tag = queuedRecord.tag,
-                        message = queuedRecord.message,
-                        level = queuedRecord.level,
-                        throwable = queuedRecord.throwable,
-                        timestamp = queuedRecord.timestamp,
-                        payloadJson = queuedRecord.payloadJson,
-                        payloadBytes = queuedRecord.payloadBytes,
-                        recordType = queuedRecord.recordType,
-                    ),
-                )
-            }
-        }
     }
 
     private fun buildCrashJsonSync(thread: Thread, throwable: Throwable): String {

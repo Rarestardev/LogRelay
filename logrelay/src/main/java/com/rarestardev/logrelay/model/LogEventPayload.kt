@@ -22,7 +22,10 @@ enum class RecordType {
     PLAYER_ERROR,
 
     /** Unhandled fatal crash report captured by the crash handler. */
-    CRASH
+    CRASH,
+
+    /** Application Not Responding (ANR) stall captured by the ANR watchdog. */
+    ANR
 }
 
 /**

@@ -35,7 +35,7 @@ class PayloadSerializer(
      * {@code WTF}, and [RecordType.CRASH] records, and omitted for verbose/debug/info records.
      */
     fun shouldAttachBreadcrumbs(level: String, recordType: RecordType): Boolean {
-        if (recordType == RecordType.CRASH) return true
+        if (recordType == RecordType.CRASH || recordType == RecordType.ANR) return true
         return when (level.trim().uppercase()) {
             "WARN", "WARNING", "ERROR", "ASSERT", "WTF", "FATAL" -> true
             else -> false

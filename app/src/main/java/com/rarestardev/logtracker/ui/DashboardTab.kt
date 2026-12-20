@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.rarestardev.logrelay.compose.logRelayTrackScreen
 import com.rarestardev.logrelay.core.LogTracker
 import com.rarestardev.logtracker.ui.theme.Amber500
 import com.rarestardev.logtracker.ui.theme.Emerald500
@@ -53,7 +54,9 @@ fun DashboardTab(
     val installId = remember { LogTracker.getInstallId() }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .logRelayTrackScreen("dashboard"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

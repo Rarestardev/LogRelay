@@ -37,6 +37,9 @@ object LogTags {
     /** Uncaught crash reports. */
     const val CRASH = "UNCAUGHT_CRASH"
 
+    /** Application Not Responding (ANR) watchdog reports. */
+    const val ANR = "ANR_WATCHDOG"
+
     /** Support ticket submissions and manual flushes. */
     const val SUPPORT = "SUPPORT_TICKET"
 

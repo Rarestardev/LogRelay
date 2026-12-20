@@ -18,3 +18,4 @@ gradlew.bat
 vcs.xml
 compiler.xml
 .idea/
+**/build/

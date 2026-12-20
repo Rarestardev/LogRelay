@@ -31,14 +31,14 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Run unit tests (:logrelay)
-        run: ./gradlew :logrelay:testDebugUnitTest --stacktrace
+      - name: Run unit tests (:logrelay, :logrelay-compose, :logrelay-media3)
+        run: ./gradlew :logrelay:testDebugUnitTest :logrelay-compose:testDebugUnitTest :logrelay-media3:testDebugUnitTest --stacktrace
 
-      - name: Assemble debug artifacts (:logrelay & :app)
-        run: ./gradlew :logrelay:assembleDebug :app:assembleDebug --stacktrace
+      - name: Assemble debug artifacts (all modules & sample app)
+        run: ./gradlew :logrelay:assembleDebug :logrelay-compose:assembleDebug :logrelay-media3:assembleDebug :app:assembleDebug --stacktrace
 
-      - name: Run Android Lint (:logrelay)
-        run: ./gradlew :logrelay:lintDebug --stacktrace
+      - name: Run Android Lint (all library modules)
+        run: ./gradlew :logrelay:lintDebug :logrelay-compose:lintDebug :logrelay-media3:lintDebug --stacktrace
 
       - name: Upload test & lint reports
         if: always()
@@ -48,4 +48,8 @@ jobs:
           path: |
             logrelay/build/reports/tests/
             logrelay/build/reports/lint-results-debug.html
+            logrelay-compose/build/reports/tests/
+            logrelay-compose/build/reports/lint-results-debug.html
+            logrelay-media3/build/reports/tests/
+            logrelay-media3/build/reports/lint-results-debug.html
           retention-days: 7

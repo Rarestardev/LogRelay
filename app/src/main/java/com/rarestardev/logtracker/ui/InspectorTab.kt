@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.rarestardev.logrelay.compose.logRelayTrackScreen
 import com.rarestardev.logrelay.core.LogTracker
 import com.rarestardev.logrelay.database.LogEntity
 import com.rarestardev.logrelay.model.Breadcrumb
@@ -51,7 +52,9 @@ fun InspectorTab(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .logRelayTrackScreen("inspector"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

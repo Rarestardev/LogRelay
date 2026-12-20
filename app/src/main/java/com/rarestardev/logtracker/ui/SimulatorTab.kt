@@ -1,6 +1,10 @@
 package com.rarestardev.logtracker.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +29,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.rarestardev.logrelay.compose.logRelayMask
+import com.rarestardev.logrelay.compose.logRelayTag
+import com.rarestardev.logrelay.compose.logRelayTrackClick
+import com.rarestardev.logrelay.compose.logRelayTrackScreen
+import com.rarestardev.logrelay.compose.logRelayUnmask
 import com.rarestardev.logrelay.core.LogTracker
 import com.rarestardev.logtracker.ui.theme.Amber500
 import com.rarestardev.logtracker.ui.theme.Emerald500
@@ -40,6 +49,7 @@ fun SimulatorTab(
     var showCrashDialog by remember { mutableStateOf(false) }
     var breadcrumbCounter by remember { mutableIntStateOf(1) }
     var flushing by remember { mutableStateOf(false) }
+    val lastTicketId by LogTracker.lastTicketIdFlow.collectAsState()
 
     if (showCrashDialog) {
         AlertDialog(
@@ -73,7 +83,9 @@ fun SimulatorTab(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .logRelayTrackScreen("simulator"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -86,24 +98,42 @@ fun SimulatorTab(
                     StatusBadge(label = "FLUSH NOW", color = Emerald500)
                 },
             ) {
+                if (lastTicketId != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = Emerald500.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Ticket Reference ID",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = lastTicketId.orEmpty(),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Emerald500,
+                            )
+                        }
+                    }
+                }
                 Button(
                     onClick = {
                         if (flushing) return@Button
                         flushing = true
-                        LogTracker.trackEvent(
-                            name = "support_ticket_submitted",
-                            params = mapOf(
-                                "ticketCategory" to "playback_issue",
-                                "attachedBreadcrumbs" to LogTracker.getBreadcrumbs().size,
-                            ),
-                        )
-                        LogTracker.flushNow { success ->
+                        LogTracker.flushWithTicketId(note = "playback_issue") { ticketId, success ->
                             flushing = false
                             onNotify(
                                 if (success) {
-                                    "Support ticket flushed to server!"
+                                    "Ticket $ticketId flushed to server!"
                                 } else {
-                                    "Ticket queued offline (demo endpoint unreachable — will retry with backoff)"
+                                    "Ticket $ticketId queued offline (will retry with backoff)"
                                 },
                             )
                         }
@@ -116,6 +146,72 @@ fun SimulatorTab(
                         text = if (flushing) "Flushing Offline Queue..." else "Submit Support Ticket + Flush Now",
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
+            }
+        }
+
+
+        // Compose Privacy Modifiers Demo (:logrelay-compose)
+        item {
+            SectionCard(
+                title = "Compose Privacy Modifiers Demo",
+                subtitle = "Modifier.logRelayMask(), logRelayUnmask(), logRelayTag() & logRelayTrackClick()",
+                trailing = {
+                    StatusBadge(label = "COMPOSE", color = Indigo500)
+                },
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .logRelayMask()
+                        .logRelayTag("otp_field"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = Rose500.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Rose500.copy(alpha = 0.35f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Sensitive OTP Input (Semantics: MASKED)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            StatusBadge(label = "MASKED", color = Rose500)
+                        }
+                        Text(
+                            text = "OTP Code: 482-910  •  Tag: otp_field",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .logRelayUnmask()
+                        .logRelayTrackClick(
+                            name = "demo_unmasked_cta",
+                            params = mapOf("surface" to "simulator_card"),
+                        ) {
+                            onNotify("Unmasked CTA clicked — UI breadcrumb & click event tracked!")
+                        },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Indigo500,
+                ) {
+                    Text(
+                        text = "Unmasked Tracked CTA (logRelayUnmask + logRelayTrackClick)",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
             }
