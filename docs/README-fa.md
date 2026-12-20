@@ -137,7 +137,47 @@ Column(modifier = Modifier.logRelayTrackScreen("CheckoutScreen")) {
 
 ---
 
-## ۵. انطباق با قوانین Google Play Data Safety
+## ۵. قرارداد API سمت سرور (متد `POST` و WebSocket)
+
+LogRelay از دو حالت ارسال از طریق `LogConfig.connectionMode` پشتیبانی می‌کند:
+
+### حالت HTTP دسته‌ای (`LogConnectionMode.NORMAL` — پیش‌فرض)
+اندپوینت سرور شما **باید متد `POST`** را در مسیر `<serverUrl>/<uploadPath>` (مثلاً `https://logs.example.com/api/v2/logs/batch`) بپذیرد:
+
+- **متد HTTP:** حتماً `POST`
+- **هدرها:**
+  - `Content-Type: application/json; charset=utf-8`
+  - `Authorization: Bearer <authToken>` (در صورت تنظیم `authToken`)
+  - `Content-Encoding: gzip` (وقتی `enableGzip = true` است؛ اگر سرور شما بدنه Gzip را باز نمی‌کند، `enableGzip = false` بگذارید)
+- **بدنه درخواست (JSON):** آبجکت شامل `schemaVersion: 2` و آرایه `events: [...]`
+- **پاسخ مورد انتظار سرور:** هر کد وضعیت `2xx` به معنای تحویل موفق است و رکوردها از صف محلی Room پاک می‌شوند؛ در غیر این صورت Retry با Exponential Backoff انجام می‌شود.
+
+### حالت وب‌سوکت زنده (`LogConnectionMode.WEB_SOCKET`)
+پشتیبانی از **WebSocket حذف نشده است** و در کنار ارسال HTTP حفظ شده است:
+- اتصال به `serverUrl` (با اجبار `wss://` در حالت Release) و ارسال هدر `Authorization: Bearer <authToken>`.
+- ارسال زنده هر رکورد JSON نسخه ۲ روی سوکت؛ در صورت قطعی اتصال، رکوردها در صف آفلاین محلی باقی می‌مانند و از طریق HTTP `POST` / WorkManager همگام‌سازی می‌شوند.
+
+```kotlin
+// راه‌اندازی LogRelay در حالت ارسال زنده WebSocket (با پشتیبان صف آفلاین)
+LogTracker.initialize(
+    context = this,
+    config = LogConfig(
+        serverUrl = "wss://logs.example.com/ws/logs",  // در حالت Release فقط wss:// مجاز است
+        authToken = "your-api-token",                  // ارسال در هدر Authorization: Bearer
+        connectionMode = LogConnectionMode.WEB_SOCKET, // استریم زنده رکوردهای JSON نسخه ۲
+        isDebugBuild = BuildConfig.DEBUG,
+        enforceHttpsInRelease = true
+    )
+)
+
+// بستن تمیز اتصال WebSocket در صورت نیاز
+LogTracker.stop()
+```
+
+
+---
+
+## ۶. انطباق با قوانین Google Play Data Safety
 
 | دسته داده | وضعیت در LogRelay v2 | توضیحات |
 | :--- | :--- | :--- |
@@ -148,7 +188,7 @@ Column(modifier = Modifier.logRelayTrackScreen("CheckoutScreen")) {
 
 ---
 
-## ۶. نقشه راه (Roadmap)
+## ۷. نقشه راه (Roadmap)
 
 - **v2.0 (تکمیل‌شده):** هسته Observability، Breadcrumbs، کرش‌ریپورت، ANR Watchdog، صف آفلاین با Gzip، ماسک خودکار PII، Compose Modifiers، آداپتورهای OkHttp و Media3، اپ نمونه Material 3 و CI.
 - **v2.1:** پلاگین Gradle برای آپلود خودکار فایل Mapping و پشتیبانی از R8 ReTrace در سمت سرور.

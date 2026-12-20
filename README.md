@@ -221,6 +221,64 @@ exoPlayer.addListener(mediaListener)
 
 ---
 
+## Backend API Contract (HTTP `POST` & WebSocket)
+
+LogRelay supports two transport modes via `LogConfig.connectionMode`:
+
+### 1. HTTP Batch Upload (`LogConnectionMode.NORMAL` — Default)
+Your ingestion endpoint **must accept HTTP `POST`** requests at `<serverUrl>/<uploadPath>` (for example `https://logs.example.com/api/v2/logs/batch`).
+
+- **HTTP Method:** `POST` (required)
+- **Headers:**
+  - `Content-Type: application/json; charset=utf-8`
+  - `Authorization: Bearer <authToken>` (sent automatically when `authToken` is configured)
+  - `Content-Encoding: gzip` (sent automatically when `enableGzip = true`; set `enableGzip = false` if your server does not decompress Gzip request bodies)
+- **Request Body (`JSON`):**
+  ```json
+  {
+    "schemaVersion": 2,
+    "events": [
+      {
+        "schemaVersion": 2,
+        "eventId": "9f2b1c4a-...",
+        "recordType": "API_ERROR",
+        "level": "ERROR",
+        "tag": "NETWORK",
+        "message": "HTTP 500 on /api/v1/checkout",
+        "sessionId": "...",
+        "installId": "...",
+        "timestampUtc": "2026-12-20T09:30:00Z",
+        "breadcrumbs": [ ... ],
+        "device": { ... }
+      }
+    ]
+  }
+  ```
+- **Expected Response:** Any `2xx` HTTP status code marks the batch as delivered and removes those records from the local Room queue. Non-`2xx` responses or network errors trigger exponential backoff retries.
+
+### 2. Real-Time WebSocket (`LogConnectionMode.WEB_SOCKET`)
+WebSocket delivery is **retained** alongside HTTP batching. When `connectionMode = LogConnectionMode.WEB_SOCKET`:
+- Connects to `serverUrl` (`wss://` is enforced in release builds when `enforceHttpsInRelease = true`) with `Authorization: Bearer <authToken>`.
+- Streams each canonical v2 JSON event frame in real time as it is captured.
+- If the socket is disconnected, records stay safely in the local offline queue and can still flush over HTTP `POST` (or WorkManager periodic sync).
+
+```kotlin
+// Configure LogRelay for real-time WebSocket streaming (with offline queue fallback)
+LogTracker.initialize(
+    context = this,
+    config = LogConfig(
+        serverUrl = "wss://logs.example.com/ws/logs", // Must be wss:// in release builds
+        authToken = "your-api-token",                 // Sent in Authorization: Bearer header
+        connectionMode = LogConnectionMode.WEB_SOCKET, // Stream canonical v2 JSON frames live
+        isDebugBuild = BuildConfig.DEBUG,
+        enforceHttpsInRelease = true
+    )
+)
+
+// Optional: close the WebSocket cleanly when shutting down
+LogTracker.stop()
+```
+
 ## Google Play Data Safety & Privacy Compliance
 
 | Privacy Area | LogRelay v2 Behavior |
