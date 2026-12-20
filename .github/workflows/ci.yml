@@ -1,0 +1,55 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ master, main, "feature/**" ]
+  pull_request:
+    branches: [ master, main ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-lint:
+    name: Build, Unit Tests & Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests (:logrelay, :logrelay-compose, :logrelay-media3)
+        run: ./gradlew :logrelay:testDebugUnitTest :logrelay-compose:testDebugUnitTest :logrelay-media3:testDebugUnitTest --stacktrace
+
+      - name: Assemble debug artifacts (all modules & sample app)
+        run: ./gradlew :logrelay:assembleDebug :logrelay-compose:assembleDebug :logrelay-media3:assembleDebug :app:assembleDebug --stacktrace
+
+      - name: Run Android Lint (all library modules)
+        run: ./gradlew :logrelay:lintDebug :logrelay-compose:lintDebug :logrelay-media3:lintDebug --stacktrace
+
+      - name: Upload test & lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports
+          path: |
+            logrelay/build/reports/tests/
+            logrelay/build/reports/lint-results-debug.html
+            logrelay-compose/build/reports/tests/
+            logrelay-compose/build/reports/lint-results-debug.html
+            logrelay-media3/build/reports/tests/
+            logrelay-media3/build/reports/lint-results-debug.html
+          retention-days: 7

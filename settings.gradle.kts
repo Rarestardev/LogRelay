@@ -26,3 +26,5 @@ dependencyResolutionManagement {
 rootProject.name = "LogTracker"
 include(":app")
 include(":logrelay")
+include(":logrelay-compose")
+include(":logrelay-media3")

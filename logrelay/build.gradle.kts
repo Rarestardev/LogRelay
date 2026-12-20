@@ -20,6 +20,7 @@ android {
         minSdk = 24
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles("consumer-rules.pro")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -43,7 +44,7 @@ publishing {
             }
             groupId = "com.github.rarestardev"
             artifactId = "log_relay"
-            version = "1.0.1"
+            version = "2.0.0"
         }
     }
 }

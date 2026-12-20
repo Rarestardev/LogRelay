@@ -1,165 +1,257 @@
-# LogTracker Project
+<p align="center">
+  <img src="docs/social-preview.png" alt="LogRelay v2 — Android &amp; Android TV Observability SDK" width="100%" />
+</p>
 
-A robust, lifecycle-aware logging system for Android that supports real-time synchronization, periodic background syncing, and offline persistence.
+<h1 align="center">LogRelay v2</h1>
 
-# [![](https://jitpack.io/v/Rarestardev/LogRelay.svg)](https://jitpack.io/#Rarestardev/LogRelay)
+<p align="center">
+  <strong>Privacy-first Android &amp; Android TV Observability, Crash Reporting &amp; Support Diagnostics SDK</strong>
+</p>
+
+<p align="center">
+  <a href="https://jitpack.io/#Rarestardev/LogRelay"><img src="https://jitpack.io/v/Rarestardev/LogRelay.svg" alt="JitPack" /></a>
+  <img src="https://img.shields.io/badge/Min%20SDK-24%20(Android%207.0)-brightgreen" alt="Min SDK 24" />
+  <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
+  <img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="Apache 2.0 License" />
+  <a href="https://github.com/Rarestardev/LogRelay/actions/workflows/ci.yml"><img src="https://github.com/Rarestardev/LogRelay/actions/workflows/ci.yml/badge.svg" alt="Android CI" /></a>
+</p>
+
 ---
 
-## Project Structure
+### Documentation & Persian Guide / مستندات فارسی
 
-- **`:app`**: A sample Android application demonstrating how to integrate and use the library.
-- **`:logrelay`**: The core Android library that handles log storage, network transmission (WebSocket & REST), and background syncing.
+- **English Guide:** You are reading it below.
+- **Persian Documentation (مستندات کامل فارسی):** [docs/README-fa.md](docs/README-fa.md)
+- **Editable Persian PDF Guide (راهنمای فارسی PDF قابل ویرایش):** [docs/LogRelay-v2-Guide-fa.pdf](docs/LogRelay-v2-Guide-fa.pdf)
 
 ---
 
-# LogRelay Library Documentation
+## Why LogRelay v2?
 
-## Features
+**LogRelay v2** is a lightweight, modular, Google Play compliant observability SDK built specifically for **Android Mobile & Android TV** applications:
 
-- **Dual Connection Modes**: Choose between real-time **WebSocket** transmission or request-based **HTTP API** calls.
-- **Background Sync**: Uses WorkManager to upload all cached logs periodically (respects network constraints).
-- **Offline Persistence**: Powered by Room Database to ensure no log is lost, even if the app crashes or the internet is disconnected.
-- **ISO 8601 Timestamps**: Automatically formats log timestamps to standard ISO 8601 strings (e.g., `2026-09-13T13:56:00+03:30`) for easier server-side processing.
-- **Dynamic Configuration**: Configure server URLs, custom API paths, authentication tokens, and sync modes at runtime.
-- **Standardized Tags**: Centralized `LogTags` to categorize logs (UI, Network, Database, etc.).
-- **Reactive API**: Exposes logs as a `Flow` for easy UI integration.
+- **Structured JSON v2 Payloads** — Backward-compatible `d/i/w/e/wtf` logging plus `trackEvent()`, `trackScreen()`, `logApiError()`, `logPlayerError()`, `recordAppStart()`, and `flushWithTicketId()`.
+- **Automatic PII & Secret Scrubbing** — Recursively redacts `token`, `authorization`, `password`, `otp`, phone numbers, query strings, and custom keys before anything touches disk or the network.
+- **Zero Restricted Hardware IDs** — Uses a per-launch UUID `sessionId` and app-scoped `installId` (never IMEI, MAC, Serial, or `ANDROID_ID`), plus `setTrackingEnabled(false)` for **Google Play Families Policy** / kids profiles.
+- **User-Journey Breadcrumbs & Crash/ANR Reporting** — 30-event in-memory ring buffer auto-attached on `WARN`/`ERROR`/`CRASH`/`ANR`, chained `UncaughtExceptionHandler` with atomic disk persistence, and a lightweight `AnrWatchdog` daemon.
+- **Low-Memory Android TV Ready** — Disk-capped Room offline queue (default 2 MiB), Gzip batch uploads, exponential backoff retry, background auto-flush, WorkManager periodic sync, rate limiting, and event sampling.
+- **Modular Optional Adapters** — Keep your core tiny and opt into `:logrelay-compose` (privacy & tracking Modifiers), `LogRelayOkHttpInterceptor`, and `:logrelay-media3` (ExoPlayer/Media3 listener).
+- **Production R8/ProGuard Safe** — Ships with automatic `consumer-rules.pro` so release builds with `isMinifyEnabled = true` never strip Gson models or Room entities.
 
-## Installation
+---
 
-Add the library to your project's `build.gradle` dependencies:
+## Architecture
+
+```mermaid
+flowchart LR
+    App["App / Compose / OkHttp / Media3"] --> Tracker["LogTracker v2 API"]
+    Tracker --> Sampler["EventSampler & RateLimiter"]
+    Tracker --> Crumbs["BreadcrumbBuffer (Ring 30)"]
+    Tracker --> Crash["CrashHandler & AnrWatchdog"]
+    Sampler --> Scrubber["PiiScrubber (Redaction)"]
+    Crumbs --> Serializer["PayloadSerializer (JSON v2)"]
+    Crash --> Serializer
+    Scrubber --> Serializer
+    Serializer --> Queue["Room Offline Queue (Disk-Capped)"]
+    Queue --> Uploader["Gzip Batch Uploader + Exponential Backoff"]
+    Uploader --> Server["HTTPS / WSS Ingestion Server"]
+```
+
+---
+
+## Installation (JitPack)
+
+Add JitPack to your `settings.gradle.kts`:
 
 ```kotlin
-dependencies {
-    implementation("com.github.Rarestardev:LogRelay:1.0.1")
+// settings.gradle.kts — Register JitPack repository for LogRelay artifacts
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://jitpack.io") } // Required to resolve com.github.Rarestardev artifacts
+    }
 }
 ```
 
-## Setup
-
-### 1. Initialize LogTracker
-
-Create or update your `Application` class to initialize the library:
+Add the core SDK (and any optional modules you need) to your module's `build.gradle.kts`:
 
 ```kotlin
-class MyApplication : Application() {
+// app/build.gradle.kts — Add LogRelay core and optional adapters
+dependencies {
+    // Core observability SDK (Room offline queue, OkHttp/Retrofit Gzip batching, Crash/ANR, PII scrubber)
+    implementation("com.github.Rarestardev.LogRelay:logrelay:2.0.0")
+
+    // Optional: Jetpack Compose privacy & interaction Modifiers (mask/unmask/tag/click/screen)
+    implementation("com.github.Rarestardev.LogRelay:logrelay-compose:2.0.0")
+
+    // Optional: Media3 / ExoPlayer automatic playback error & buffering listener
+    implementation("com.github.Rarestardev.LogRelay:logrelay-media3:2.0.0")
+}
+```
+
+> **R8 / ProGuard:** Every module bundles its own `consumer-rules.pro` automatically — no manual keep rules are required in your app.
+
+---
+
+## Quick Start
+
+### 1. Initialize in `Application.onCreate()`
+
+```kotlin
+// MyApp.kt — Configure and initialize LogRelay once at app startup
+class MyApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        val startMs = System.currentTimeMillis() // Capture startup time for cold-start tracking
 
-        val config = LogConfig(
-            serverUrl = "http://your-server.com",  // Server URL
-            uploadPath = "api/logs/batch",         // Custom API path for upload
-            authToken = "YOUR_BEARER_TOKEN",       // Optional Bearer token
-            connectionMode = LogConnectionMode.NORMAL, // NORMAL (HTTP) or WEB_SOCKET
-            periodicSyncEnabled = true             // Enable periodic background sync
+        LogTracker.initialize(
+            context = this,
+            config = LogConfig(
+                serverUrl = "https://logs.example.com",       // HTTPS enforced automatically in release builds
+                uploadPath = "api/logs/batch",                // Batch ingestion endpoint
+                authToken = BuildConfig.LOG_API_TOKEN,        // Bearer token (never printed to Logcat)
+                isDebugBuild = BuildConfig.DEBUG,             // Allows http:// only in debug builds
+                buildFlavor = "prod-tv",                      // Environment / flavor label attached to metadata
+                breadcrumbCapacity = 30,                      // Keep last 30 user-journey breadcrumbs in RAM
+                maxQueueBytes = 2L * 1024L * 1024L,           // Cap offline Room queue at 2 MiB (Android TV friendly)
+                enableGzip = true,                            // Compress batch HTTP uploads with Gzip
+                enableCrashReporting = true,                  // Chain UncaughtExceptionHandler + persist crashes
+                enableAnrWatchdog = true,                     // Detect main-thread stalls (> 5s) automatically
+                anrThresholdMs = 5_000L,                      // ANR detection threshold in milliseconds
+                eventSampleRate = 0.25,                       // Sample 25% of routine events (errors/crashes always 100%)
+                minLogLevel = "INFO",                         // Ignore VERBOSE/DEBUG logs in release builds
+                customRedactedKeys = setOf("national_id"),    // Extra keys scrubbed alongside built-in PII rules
+            ),
         )
 
-        LogTracker.initialize(this, config)
+        // Record cold-start latency metric for performance dashboards
+        LogTracker.recordAppStart(durationMs = System.currentTimeMillis() - startMs, coldStart = true)
     }
 }
 ```
 
-> [!TIP]
-> If you use `LogConnectionMode.NORMAL`, every log call will trigger an HTTP POST request. For high-frequency logging, consider using `WEB_SOCKET` or relying on periodic sync.
-
-### 2. Network Security (for HTTP)
-
-If you are using a non-HTTPS server, you must allow cleartext traffic in your `AndroidManifest.xml`:
-
-```xml
-<application
-    ...
-    android:networkSecurityConfig="@xml/network_security_config">
-```
-
-`res/xml/network_security_config.xml`:
-```xml
-<network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">your-server.com</domain>
-    </domain-config>
-</network-security-config>
-```
-
-## Usage
-
-### Logging Messages
-
-You can use the helper methods for different log levels:
-
-| Method | Level | Description |
-| :--- | :--- | :--- |
-| `LogTracker.v()` | VERBOSE | Highest volume, most detailed info. |
-| `LogTracker.d()` | DEBUG | Useful during development. |
-| `LogTracker.i()` | INFO | General informational messages. |
-| `LogTracker.w()` | WARNING | Potentially harmful situations. |
-| `LogTracker.e()` | ERROR | Error events that might still allow the app to run. |
-| `LogTracker.wtf()` | ASSERT | Terrible failures that should never happen. |
+### 2. User Context, Events, Screens & Support Ticket Flush
 
 ```kotlin
-// Using standard tags from LogTags
-LogTracker.i(LogTags.UI, "User opened the Home screen")
-LogTracker.e(LogTags.NETWORK, "Connection failed", Throwable("Timeout"))
+// AuthViewModel.kt — Attach authenticated user context after login (and clear on logout)
+LogTracker.setUser(
+    userId = "usr_98421",                                     // App-level ID (never IMEI/MAC)
+    attributes = mapOf("plan" to "vip", "region" to "IR"),    // Scrubbed automatically
+)
 
-// Custom log
-LogTracker.log(tag = "CUSTOM", message = "My message", level = "INFO")
+// Track structured screen views and custom product events
+LogTracker.trackScreen("movie_details", mapOf("contentId" to "mv_404"))
+LogTracker.trackEvent("checkout_started", mapOf("plan" to "monthly", "otp" to "123456")) // "otp" -> "[REDACTED]"
 
-// Clear all local logs
-LogTracker.clearAllLogs()
+// SupportScreen.kt — Generate a short correlation ID (e.g. "LR-8F3A2C") and flush immediately
+val ticketCode = LogTracker.flushWithTicketId(note = "Buffering on 4K stream") { ticketId, flushed ->
+    // Show ticketId to the user so support can look up their exact session + 30 breadcrumbs
+    showBanner("Support reference: $ticketId (synced=$flushed)")
+}
+
+// KidsProfileSwitch.kt — Instantly disable all telemetry for Google Play Families Policy
+LogTracker.setTrackingEnabled(false)
+
+// Clear user context cleanly on logout
+LogTracker.clearUser()
 ```
 
-### Log Viewer UI
-
-The library includes a real-time log viewer. Here is how it looks in the sample app:
-
-<img src="https://github.com/Rarestardev/LogTracker/blob/master/Screenshot_20260913_123411.png?raw=true" width="200" alt="Log Tracker UI" />
-
-LogTracker exposes a `Flow` of logs:
+### 3. Automatic OkHttp Instrumentation (`LogRelayOkHttpInterceptor`)
 
 ```kotlin
-val logs by LogTracker.getAllLogs().collectAsState(initial = emptyList())
+// NetworkModule.kt — Attach LogRelayOkHttpInterceptor to your existing OkHttpClient
+val okHttpClient = OkHttpClient.Builder()
+    .addInterceptor(
+        LogRelayOkHttpInterceptor(
+            slowRequestThresholdMs = 3_000L, // Automatically logs "slow_http_request" if latency >= 3s
+        ),
+    )
+    .build()
+// Every request records a scrubbed "network" breadcrumb; HTTP >= 400 and IOExceptions auto-call logApiError().
+```
+
+### 4. Jetpack Compose Privacy & Tracking Modifiers (`:logrelay-compose`)
+
+```kotlin
+// CheckoutScreen.kt — Declarative privacy masking & automatic interaction tracking in Compose
+@Composable
+fun CheckoutScreen(onSubmit: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .logRelayTrackScreen("checkout"), // Automatically calls LogTracker.trackScreen("checkout")
+    ) {
+        // Mark sensitive inputs as MASKED in Compose semantics so they are never exposed
+        OutlinedTextField(
+            value = otpCode,
+            onValueChange = { otpCode = it },
+            modifier = Modifier
+                .logRelayMask()               // Marks node as LogRelayPrivacyMode.MASKED
+                .logRelayTag("otp_input"),    // Stable observability tag
+        )
+
+        // Explicitly unmask a safe CTA and auto-record a UI breadcrumb + click event on tap
+        Box(
+            modifier = Modifier
+                .logRelayUnmask()                                // Marks node as LogRelayPrivacyMode.UNMASKED
+                .logRelayTrackClick("checkout_submit") {         // Records UI breadcrumb + "ui_click_checkout_submit"
+                    onSubmit()
+                },
+        ) {
+            Text("Confirm Payment")
+        }
+    }
+}
+```
+
+### 5. Media3 / ExoPlayer Listener (`:logrelay-media3`)
+
+```kotlin
+// PlayerController.kt — Attach LogRelayMedia3Listener to automatically capture playback errors & buffering
+val mediaListener = LogRelayMedia3Listener(
+    contentIdProvider = { currentMovie.id },       // Active content identifier
+    streamTypeProvider = { "HLS" },                // Stream protocol (HLS / DASH / MP4)
+    qualityProvider = { activeRenditionLabel },    // Current video quality (e.g., "1080p", "4K")
+    positionMsProvider = { exoPlayer.currentPosition }, // Playback position at error time
+)
+exoPlayer.addListener(mediaListener)
+// PlaybackExceptions auto-call LogTracker.logPlayerError(); BUFFERING/READY/ENDED add "player" breadcrumbs.
 ```
 
 ---
 
-## Server Implementation
+## Google Play Data Safety & Privacy Compliance
 
-For both real-time (WebSocket) and batch syncing (HTTP), your server should handle the following JSON structure.
+| Privacy Area | LogRelay v2 Behavior |
+| :--- | :--- |
+| **Hardware Identifiers** | **Never collected.** Zero access to IMEI, MAC, Serial, IMSI, or `ANDROID_ID`. Uses app-scoped UUID `installId` & per-launch `sessionId`. |
+| **PII & Secret Redaction** | Automatic recursive scrubbing for `token`, `authorization`, `password`, `otp`, `secret`, `api_key`, bearer headers, phone numbers, and custom keys. |
+| **Transport Encryption** | Enforces `https://` and `wss://` in release builds (`enforceHttpsInRelease = true`); cleartext throws `SecurityException`. |
+| **Families Policy / Opt-Out** | One-call `LogTracker.setTrackingEnabled(false)` halts all logging, breadcrumbs, and uploads immediately. |
+| **Compose Sensitive UI** | `Modifier.logRelayMask()` / `Modifier.logRelayUnmask()` mark sensitive composables in the semantics tree. |
+| **Disk Footprint (Android TV)** | Bounded Room queue (`maxQueueBytes = 2 MiB`) with FIFO eviction so storage never grows unbounded. |
 
-### API Endpoint
+---
 
-- **URL**: `{serverUrl}/{uploadPath}`
-- **Method**: `POST`
-- **Authentication**: `Authorization: Bearer <authToken>`
-- **Content-Type**: `application/json`
+## Sample App (`:app`)
 
-### Payload Format
+The included Material 3 Jetpack Compose sample app (Light & Dark themes) showcases the entire SDK live:
 
-The data is sent as an object containing a list of logs. Timestamps are formatted as **ISO 8601** strings.
+1. **Live Dashboard** — Displays `sessionId`, `installId`, Login/Logout user switching, Families Policy toggle, queue usage meter, and all 23 device/display/network/VPN metadata fields.
+2. **Scenario Simulator** — One-tap triggers for `D/I/W/E` logs, custom events, screen views, breadcrumbs, API errors (with live token/OTP scrubbing), Media3 player errors, Compose privacy modifiers (`logRelayMask` / `logRelayUnmask` / `logRelayTrackClick`), simulated uncaught crash, and **Support Ticket + Flush Now** returning a live `LR-XXXXXX` code.
+3. **Payload & Breadcrumbs Inspector** — Live pretty-printed JSON v2 viewer proving automatic `[REDACTED]` scrubbing alongside the chronological 30-item breadcrumb timeline.
 
-```json
-{
-  "logs": [
-    {
-      "logId": 123,
-      "level": "ERROR",
-      "tag": "NETWORK",
-      "message": "API request failed",
-      "throwable": "java.net.SocketTimeoutException: timeout",
-      "timestamp": "2026-09-13T15:45:00+03:30"
-    }
-  ]
-}
-```
+---
 
-> [!NOTE]
-> For HTTP requests, the server should return a success status code (e.g., `200 OK`) to signal the library to clear the uploaded logs from the local device storage.
+## Roadmap
 
-## Requirements
+- **v2.0 (Current — Observability Core & Adapters):** Structured JSON v2, Breadcrumbs, CrashHandler, AnrWatchdog, PII Scrubber, EventSampler, Disk-Capped Offline Queue + Gzip Batching, Support Ticket IDs (`LR-XXXXXX`), `LogRelayOkHttpInterceptor`, `:logrelay-compose`, `:logrelay-media3`, and `consumer-rules.pro`.
+- **v2.1 (Symbolication & Mapping):** Gradle plugin for automatic R8/ProGuard `mapping.txt` uploads and server-side ReTrace stack-trace deobfuscation.
+- **v2.2 (Navigation & Deep Profiling):** Compose Navigation `NavController` auto-listener, frame-drop/jank metrics for Android TV Leanback & Compose TV, and OpenTelemetry OTLP exporter.
 
-- Min SDK: 24
-- AndroidX
-- Internet Permission
+---
 
 ## License
 
-MIT License.
+Licensed under the **Apache License 2.0** — see [LICENSE](LICENSE) for details.

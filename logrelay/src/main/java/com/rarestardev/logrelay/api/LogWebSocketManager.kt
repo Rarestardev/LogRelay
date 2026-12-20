@@ -1,17 +1,17 @@
-/**
- * @author rarestardev
- * Website: rarestar.kavix-team.com
- */
 package com.rarestardev.logrelay.api
 
-import android.util.Log
 import com.rarestardev.logrelay.core.LogConfig
 import com.rarestardev.logrelay.database.LogEntity
-import okhttp3.*
+import com.rarestardev.logrelay.util.InternalLogger
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 
 /**
- * Manages WebSocket connection for real-time log transmission.
+ * Manages a persistent WebSocket connection for real-time observability delivery.
  */
 internal class LogWebSocketManager(private val config: LogConfig) {
 
@@ -19,61 +19,81 @@ internal class LogWebSocketManager(private val config: LogConfig) {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
+    @Volatile
     private var webSocket: WebSocket? = null
     private val gson = RetrofitClient.gson
 
     /**
-     * Connects to the WebSocket server.
+     * Connects to the configured WebSocket endpoint after validating transport security.
      */
     fun connect() {
         if (webSocket != null) return
 
-        val requestBuilder = Request.Builder().url(config.serverUrl)
+        RetrofitClient.validateEndpointSecurity(
+            url = config.serverUrl,
+            isDebugBuild = config.isDebugBuild,
+            enforceHttpsInRelease = config.enforceHttpsInRelease,
+        )
 
-        config.authToken?.let {
-            requestBuilder.addHeader("Authorization", "Bearer $it")
+        val requestBuilder = Request.Builder().url(config.serverUrl)
+        config.authToken?.let { token ->
+            requestBuilder.addHeader("Authorization", "Bearer $token")
         }
 
         val request = requestBuilder.build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                Log.d("LogWebSocketManager", "WebSocket Connected")
+                InternalLogger.d(TAG, "WebSocket Connected")
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                Log.d("LogWebSocketManager", "Message received: $text")
+                InternalLogger.d(TAG, "Message received")
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
-                Log.d("LogWebSocketManager", "WebSocket Closing: $reason")
+                InternalLogger.d(TAG, "WebSocket Closing: $reason")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.e("LogWebSocketManager", "WebSocket Failure: ${t.message}")
+                InternalLogger.e(TAG, "WebSocket Failure: ${t.message}")
                 this@LogWebSocketManager.webSocket = null
-                // Attempt to reconnect could be implemented here
             }
         })
     }
 
     /**
-     * Sends a single log entry to the server.
+     * Sends a canonical JSON payload string over the active WebSocket connection.
+     *
+     * @return {@code true} if the message was enqueued on the socket, {@code false} if disconnected.
      */
-    fun sendLog(logEntity: LogEntity) {
-        val json = gson.toJson(logEntity)
-        webSocket?.send(json) ?: Log.w(
-            "LogWebSocketManager",
-            "WebSocket not connected. Log cached in DB."
-        )
+    fun sendJson(payloadJson: String): Boolean {
+        val socket = webSocket
+        if (socket == null) {
+            InternalLogger.w(TAG, "WebSocket not connected. Record retained in offline queue.")
+            return false
+        }
+        return socket.send(payloadJson)
     }
 
     /**
-     * Closes the WebSocket connection.
+     * Sends a single [LogEntity] to the server, preferring its canonical v2 JSON payload.
+     */
+    fun sendLog(logEntity: LogEntity): Boolean {
+        val json = logEntity.payloadJson.ifBlank { gson.toJson(logEntity) }
+        return sendJson(json)
+    }
+
+    /**
+     * Closes the active WebSocket connection cleanly.
      */
     fun disconnect() {
         webSocket?.close(1000, "App Closing")
         webSocket = null
+    }
+
+    private companion object {
+        const val TAG = "LogWebSocketManager"
     }
 }
