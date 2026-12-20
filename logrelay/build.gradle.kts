@@ -43,7 +43,7 @@ publishing {
             }
             groupId = "com.github.rarestardev"
             artifactId = "log_relay"
-            version = "1.0.1"
+            version = "2.0.0"
         }
     }
 }

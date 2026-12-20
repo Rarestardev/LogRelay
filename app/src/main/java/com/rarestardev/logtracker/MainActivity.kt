@@ -1,225 +1,186 @@
-/**
- * Author: rarestardev
- * Website: rarestar.kavix-team.com
- */
 package com.rarestardev.logtracker
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.rarestardev.logrelay.database.LogEntity
-import com.rarestardev.logtracker.ui.theme.LogTrackerTheme
 import com.rarestardev.logrelay.core.LogTracker
-import com.rarestardev.logrelay.core.LogTags
-import java.text.SimpleDateFormat
-import java.util.*
+import com.rarestardev.logtracker.ui.DashboardTab
+import com.rarestardev.logtracker.ui.InspectorTab
+import com.rarestardev.logtracker.ui.SimulatorTab
+import com.rarestardev.logtracker.ui.theme.LogTrackerTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            LogTrackerTheme {
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    topBar = {
-                        TopAppBar(title = { Text("Log Tracker Viewer") })
+            val systemDark = isSystemInDarkTheme()
+            var darkTheme by rememberSaveable { mutableStateOf(systemDark) }
+
+            LogTrackerTheme(darkTheme = darkTheme) {
+                LogRelayDemoApp(
+                    darkTheme = darkTheme,
+                    onToggleTheme = { darkTheme = !darkTheme },
+                )
+            }
+        }
+    }
+}
+
+private enum class DemoTab(val label: String, val badgeCode: String) {
+    DASHBOARD("Dashboard", "DB"),
+    SIMULATOR("Simulator", "SIM"),
+    INSPECTOR("Inspector", "JSON"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LogRelayDemoApp(
+    darkTheme: Boolean,
+    onToggleTheme: () -> Unit,
+) {
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val queueStats by LogTracker.queueStatsFlow.collectAsState()
+
+    val notify: (String) -> Unit = { message ->
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                title = {
+                    Column {
+                        Text(
+                            text = "LogRelay v2",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Text(
+                            text = "Android Observability & Diagnostics SDK",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                ) { innerPadding ->
-                    LogScreen(modifier = Modifier.padding(innerPadding))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun LogScreen(modifier: Modifier = Modifier) {
-    val logs by LogTracker.getAllLogs().collectAsState(initial = emptyList())
-
-    Column(modifier = modifier.fillMaxSize()) {
-        // First row of buttons
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    val formattedLog = LogFormatter.format(
-                        appName = "LogTracker Demo",
-                        appVersion = "1.0.0",
-                        apiVersion = "v1",
-                        message = "User clicked on Info button"
-                    )
-                    LogTracker.i(LogTags.UI, formattedLog)
-                }
-            ) {
-                Text("Info", fontSize = 12.sp)
-            }
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    LogTracker.d(LogTags.DATABASE, "Querying user records...")
-                }
-            ) {
-                Text("Debug", fontSize = 12.sp)
-            }
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    LogTracker.v(LogTags.INTERNAL, "Initializing WebSocket keep-alive")
-                }
-            ) {
-                Text("Verbose", fontSize = 12.sp)
-            }
-        }
-
-        // Second row of buttons
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    LogTracker.w(LogTags.WORKER, "Background sync delayed due to power saving")
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
-            ) {
-                Text("Warn", fontSize = 12.sp)
-            }
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    LogTracker.e(LogTags.NETWORK, "Mock network error occurred", Throwable("Network Timeout"))
+                actions = {
+                    Surface(
+                        onClick = onToggleTheme,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.padding(end = 12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (darkTheme) "Light" else "Dark",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            ) {
-                Text("Error", fontSize = 12.sp)
-            }
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    LogTracker.wtf(LogTags.AUTH, "Security token corrupted!", IllegalStateException("Invalid Token"))
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            ) {
-                Text("WTF", fontSize = 12.sp)
-            }
-        }
-
-        // Control buttons
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    LogTracker.i(LogTags.UI, "Multi-log sequence started")
-                    LogTracker.d(LogTags.DATABASE, "Querying user records...")
-                    LogTracker.w(LogTags.WORKER, "Background sync delayed due to power saving")
-                    LogTracker.v(LogTags.INTERNAL, "Initializing WebSocket keep-alive")
-                    LogTracker.wtf(LogTags.AUTH, "Security token corrupted!", IllegalStateException("Invalid Token"))
-                }
-            ) {
-                Text("Log All", fontSize = 12.sp)
-            }
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    LogTracker.clearAllLogs()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.outline)
-            ) {
-                Text("Clear All", fontSize = 12.sp)
-            }
-        }
-
-        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items(logs.reversed()) { log ->
-                LogItem(log)
-            }
-        }
-    }
-}
-
-@Composable
-fun LogItem(log: LogEntity) {
-    val color = when (log.level) {
-        "ERROR", "ASSERT" -> MaterialTheme.colorScheme.errorContainer
-        "WARNING" -> MaterialTheme.colorScheme.tertiaryContainer
-        "INFO" -> MaterialTheme.colorScheme.primaryContainer
-        "DEBUG" -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
-    }
-
-    val textColor = when (log.level) {
-        "ERROR", "ASSERT" -> MaterialTheme.colorScheme.onErrorContainer
-        "WARNING" -> MaterialTheme.colorScheme.onTertiaryContainer
-        "INFO" -> MaterialTheme.colorScheme.onPrimaryContainer
-        "DEBUG" -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    val sdf = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    val time = sdf.format(Date(log.timestamp))
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = color)
-    ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = "[${log.tag}]",
-                    fontWeight = FontWeight.Bold,
-                    color = textColor,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = time,
-                    color = textColor.copy(alpha = 0.7f),
-                    fontSize = 10.sp
-                )
-            }
-            Text(
-                text = log.message,
-                color = textColor,
-                fontSize = 14.sp
             )
-            log.throwable?.let {
-                Text(
-                    text = it.take(100) + "...",
-                    color = textColor.copy(alpha = 0.8f),
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+        },
+        bottomBar = {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                DemoTab.entries.forEachIndexed { index, tab ->
+                    val selected = selectedTabIndex == index
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = {
+                            if (selectedTabIndex != index) {
+                                selectedTabIndex = index
+                                LogTracker.trackScreen(tab.label)
+                            }
+                        },
+                        icon = {
+                            if (tab == DemoTab.INSPECTOR && queueStats.pendingCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge {
+                                            Text(queueStats.pendingCount.coerceAtMost(99).toString())
+                                        }
+                                    },
+                                ) {
+                                    Text(
+                                        text = tab.badgeCode,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = tab.badgeCode,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        },
+                        label = { Text(tab.label) },
+                    )
+                }
             }
+        },
+    ) { innerPadding ->
+        val contentModifier = Modifier.padding(innerPadding)
+        when (DemoTab.entries[selectedTabIndex]) {
+            DemoTab.DASHBOARD -> DashboardTab(onNotify = notify, modifier = contentModifier)
+            DemoTab.SIMULATOR -> SimulatorTab(onNotify = notify, modifier = contentModifier)
+            DemoTab.INSPECTOR -> InspectorTab(onNotify = notify, modifier = contentModifier)
         }
     }
 }
