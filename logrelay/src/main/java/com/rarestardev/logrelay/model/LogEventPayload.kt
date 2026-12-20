@@ -97,6 +97,7 @@ data class ThrowablePayload(
  * @property platform Device form factor: {@code "mobile"} or {@code "tv"}.
  * @property timestampUtc ISO-8601 UTC timestamp when this snapshot was collected.
  * @property timezone Device timezone identifier (e.g., {@code "Asia/Tehran"}).
+ * @property mappingUuid Optional R8/ProGuard mapping UUID linking obfuscated crash and ANR stack traces to the exact {@code mapping.txt} for this build.
  */
 data class DeviceMetadata(
     @SerializedName("manufacturer") val manufacturer: String,
@@ -122,6 +123,7 @@ data class DeviceMetadata(
     @SerializedName("platform") val platform: String,
     @SerializedName("timestampUtc") val timestampUtc: String,
     @SerializedName("timezone") val timezone: String,
+    @SerializedName("mappingUuid") val mappingUuid: String? = null,
 )
 
 /**

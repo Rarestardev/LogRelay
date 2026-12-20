@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info:
+  title: LogRelay Mapping Upload API
+  version: 2.1.0
+  description: >
+    Backend API contract for receiving R8/ProGuard mapping.txt artifacts from the
+    LogRelay Gradle Plugin (:logrelay-gradle-plugin) and looking up mapping metadata
+    for server-side R8 retrace deobfuscation.
+servers:
+  - url: https://logs.example.com
+    description: Production LogRelay backend
+security:
+  - BearerUploadToken: []
+paths:
+  /api/v2/mappings/upload:
+    post:
+      operationId: uploadMapping
+      summary: Upload an R8/ProGuard mapping.txt file for a build variant
+      description: >
+        Accepts a multipart/form-data payload containing build metadata, the unique
+        mappingUuid injected into AndroidManifest.xml, and the mapping.txt (or gzipped
+        mapping.txt.gz) artifact.
+      parameters:
+        - name: X-LogRelay-Mapping-Sha256
+          in: header
+          required: false
+          description: Lowercase hex SHA-256 digest of the uncompressed mapping.txt file.
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - applicationId
+                - versionName
+                - versionCode
+                - buildFlavor
+                - mappingUuid
+                - mapping
+              properties:
+                applicationId:
+                  type: string
+                  example: com.ronak.ronakfilm
+                versionName:
+                  type: string
+                  example: 2.1.0
+                versionCode:
+                  type: integer
+                  format: int64
+                  example: 210
+                buildFlavor:
+                  type: string
+                  example: prod
+                mappingUuid:
+                  type: string
+                  format: uuid
+                  example: 550e8400-e29b-41d4-a716-446655440000
+                mapping:
+                  type: string
+                  format: binary
+                  description: Plain mapping.txt (text/plain) or Gzip-compressed mapping.txt.gz (application/gzip).
+      responses:
+        "201":
+          description: Mapping file stored successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MappingMetadataResponse"
+        "400":
+          description: Missing or invalid multipart fields or corrupt Gzip payload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid Bearer upload token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Uploaded mapping artifact exceeds maximum permitted size.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v2/mappings/{applicationId}/{mappingUuid}:
+    get:
+      operationId: getMappingMetadata
+      summary: Retrieve stored mapping metadata for a given applicationId and mappingUuid
+      parameters:
+        - name: applicationId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: com.ronak.ronakfilm
+        - name: mappingUuid
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+      responses:
+        "200":
+          description: Mapping metadata found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MappingMetadataResponse"
+        "401":
+          description: Missing or invalid Bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No mapping artifact found for the requested applicationId and mappingUuid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  securitySchemes:
+    BearerUploadToken:
+      type: http
+      scheme: bearer
+      description: Dedicated CI/CD upload token (LOGRELAY_UPLOAD_TOKEN).
+  schemas:
+    MappingMetadataResponse:
+      type: object
+      required:
+        - status
+        - applicationId
+        - mappingUuid
+        - versionName
+        - versionCode
+        - buildFlavor
+        - sha256
+        - storedBytes
+      properties:
+        status:
+          type: string
+          example: created
+        applicationId:
+          type: string
+          example: com.ronak.ronakfilm
+        mappingUuid:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        versionName:
+          type: string
+          example: 2.1.0
+        versionCode:
+          type: integer
+          format: int64
+          example: 210
+        buildFlavor:
+          type: string
+          example: prod
+        sha256:
+          type: string
+          example: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        storedBytes:
+          type: integer
+          format: int64
+          example: 148290
+        uploadedAtUtc:
+          type: string
+          format: date-time
+          example: "2026-12-20T09:00:00Z"
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+          example: bad_request
+        message:
+          type: string
+          example: Missing required multipart field: mappingUuid

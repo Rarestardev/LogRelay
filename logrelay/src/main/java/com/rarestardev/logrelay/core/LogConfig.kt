@@ -42,6 +42,9 @@ package com.rarestardev.logrelay.core
  * bypass sampling and are captured at 100%.
  * @property minLogLevel Minimum severity level recorded for standard logs ({@code VERBOSE}, {@code DEBUG},
  * {@code INFO}, {@code WARNING}, {@code ERROR}, {@code ASSERT}; default: {@code "VERBOSE"}).
+ * @property mappingUuid Optional R8/ProGuard mapping UUID correlating obfuscated crash and ANR stack traces
+ * with the matching {@code mapping.txt} uploaded to the backend. When {@code null}, [com.rarestardev.logrelay.metadata.DeviceMetadataProvider]
+ * falls back to the {@code com.rarestardev.logrelay.MAPPING_UUID} manifest meta-data value.
  */
 data class LogConfig(
     val serverUrl: String,
@@ -68,6 +71,7 @@ data class LogConfig(
     val anrThresholdMs: Long = DEFAULT_ANR_THRESHOLD_MS,
     val eventSampleRate: Double = 1.0,
     val minLogLevel: String = "VERBOSE",
+    val mappingUuid: String? = null,
 ) {
     /**
      * Default constant values for [LogConfig].

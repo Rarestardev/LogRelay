@@ -29,12 +29,17 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * @param context Application or Activity context (only the application context is retained).
  * @param buildFlavor Build flavor or environment label from [com.rarestardev.logrelay.core.LogConfig].
+ * @param configMappingUuid Optional R8/ProGuard mapping UUID override from [com.rarestardev.logrelay.core.LogConfig].
  */
 class DeviceMetadataProvider(
     context: Context,
     private val buildFlavor: String = "default",
+    private val configMappingUuid: String? = null,
 ) {
     private val appContext: Context = context.applicationContext
+    private val resolvedMappingUuid: String? by lazy {
+        MappingUuidResolver.resolve(appContext, configMappingUuid)
+    }
     private val startedActivities = AtomicInteger(0)
     private val isForegroundFlag = AtomicBoolean(false)
     private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
@@ -141,6 +146,7 @@ class DeviceMetadataProvider(
             platform = detectPlatform(),
             timestampUtc = TimeUtil.formatUtcIso(),
             timezone = TimeUtil.currentTimezoneId(),
+            mappingUuid = resolvedMappingUuid,
         )
     }
 
@@ -204,7 +210,13 @@ class DeviceMetadataProvider(
         return if (isTvMode || hasLeanback) "tv" else "mobile"
     }
 
-    private companion object {
-        const val BYTES_PER_MB = 1024L * 1024L
+    /**
+     * Constants exposed by [DeviceMetadataProvider].
+     */
+    companion object {
+        /** Manifest meta-data key for the R8/ProGuard mapping UUID. */
+        const val MAPPING_UUID_META_KEY: String = MappingUuidResolver.MAPPING_UUID_META_KEY
+
+        private const val BYTES_PER_MB = 1024L * 1024L
     }
 }

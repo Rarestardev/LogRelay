@@ -219,6 +219,7 @@ object LogTracker {
         val metadataProvider = DeviceMetadataProvider(
             context = appContext,
             buildFlavor = config.buildFlavor,
+            configMappingUuid = config.mappingUuid,
         )
 
         this.piiScrubber = scrubber
